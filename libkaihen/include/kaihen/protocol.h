@@ -80,7 +80,23 @@ typedef enum {
     /// for KaihenRoMemoryCommand_GetApplicationProcess while it is open. A
     /// module in a game sends it to attach the game to kaiHEN.
     KaihenRoCommand_AttachProcess = 65019,
+    /// Sets the access of spare pages of the caller's own code: static code
+    /// that has no access at all, as the pages that Loader keeps after a
+    /// Switch program's modules on a Switch 2, which the process is charged
+    /// for and cannot use. Input: address, size and permission (Perm_R,
+    /// Perm_Rw or Perm_Rx); the range is whole pages within one such
+    /// region. With Perm_Rw the pages become data of the process, and no
+    /// request changes them again.
+    KaihenRoCommand_ProtectSpareCode = 65020,
+    /// Writes into spare pages of the caller's own code, before
+    /// KaihenRoCommand_ProtectSpareCode gives them an access. Input: a
+    /// page-aligned address; one send buffer of at most
+    /// KAIHEN_SPARE_CODE_MAX_WRITE bytes, which lie within one such region.
+    KaihenRoCommand_WriteSpareCode = 65021,
 } KaihenRoCommand;
+
+/// The most bytes that one KaihenRoCommand_WriteSpareCode request may carry.
+#define KAIHEN_SPARE_CODE_MAX_WRITE 0x1000000
 
 /// The most ranges, bytes per range and bytes in all that one
 /// KaihenRoCommand_WriteCode request may carry.

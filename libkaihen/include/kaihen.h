@@ -172,6 +172,41 @@ NX_INLINE Result kaihenWriteCode(Service* ro, const KaihenCodeWrite* writes, siz
 }
 
 /**
+ * @brief Sets the access of spare pages of the calling process's own code:
+ *        static code with no access, which the process is charged for and
+ *        cannot use.
+ * @param permission Perm_R, Perm_Rw or Perm_Rx. With Perm_Rw the pages
+ *        become data of the process for good.
+ * @return KAIHEN_RESULT_UNKNOWN_COMMAND from an RO that lacks the command.
+ */
+NX_INLINE Result kaihenProtectSpareCode(Service* ro, void* address, size_t size, u32 permission) {
+    const struct {
+        u64 pid_placeholder;
+        u64 address;
+        u64 size;
+        u64 permission;
+    } in = {0, (u64)address, size, permission};
+    return serviceDispatchIn(ro, KaihenRoCommand_ProtectSpareCode, in, .in_send_pid = true);
+}
+
+/**
+ * @brief Writes into spare pages of the calling process's own code, before
+ *        kaihenProtectSpareCode gives them an access.
+ * @param address Page-aligned.
+ * @param size At most KAIHEN_SPARE_CODE_MAX_WRITE.
+ */
+NX_INLINE Result kaihenWriteSpareCode(Service* ro, void* address, const void* bytes, size_t size) {
+    const struct {
+        u64 pid_placeholder;
+        u64 address;
+    } in = {0, (u64)address};
+    return serviceDispatchIn(ro, KaihenRoCommand_WriteSpareCode, in,
+        .buffer_attrs = {SfBufferAttr_HipcMapAlias | SfBufferAttr_In},
+        .buffers = {{bytes, size}},
+        .in_send_pid = true);
+}
+
+/**
  * @brief Binds a new ldr:ro session to the calling process without making
  *        it the process's NRO context, so that the game can still use
  *        nn::ro. A module inside a game sends it on a session of its own;

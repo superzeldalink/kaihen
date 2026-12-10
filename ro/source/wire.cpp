@@ -43,6 +43,7 @@ bool getCommandShape(u32 cmd_id, CommandShape* out) {
         return true;
     case RoCmd_MapJitCode:
     case RoCmd_UnmapJitCode:
+    case RoCmd_ProtectSpareCode:
         *out = {32, 0, 0};
         return true;
     case RoCmd_PublishJitAlias:
@@ -61,6 +62,9 @@ bool getCommandShape(u32 cmd_id, CommandShape* out) {
         return true;
     case RoCmd_WriteCode:
         *out = {16, 0, 2};
+        return true;
+    case RoCmd_WriteSpareCode:
+        *out = {16, 0, 1};
         return true;
     default:
         return false;
@@ -146,9 +150,9 @@ RoParse roParseRequest(const void* base, RoRequest* out) {
     request.pid = r.pid;
     request.process = shape.num_copy_handles ? r.data.copy_handles[0] : 0;
 
-    // PublishJitAlias sends its bytes; PublishJitRanges and WriteCode send
+    // PublishJitAlias and WriteSpareCode send their bytes; PublishJitRanges and WriteCode send
     // the ranges, then the bytes; MapJitImage sends its ranges.
-    if (header->command_id == RoCmd_PublishJitAlias) {
+    if (header->command_id == RoCmd_PublishJitAlias || header->command_id == RoCmd_WriteSpareCode) {
         request.input = sendBufferAddress(r, 0);
         request.input_size = sendBufferSize(r, 0);
     } else if (header->command_id == RoCmd_MapJitImage) {

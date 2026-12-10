@@ -27,6 +27,22 @@ that uses `nn::ro` still works. The attached session can send kaiHEN's
 commands but not the NRO and NRR commands. A module that kaiHEN loads into a
 game sends it, so that RO holds the game's process handle while it runs.
 
+Commands 65020 (`KaihenRoCommand_ProtectSpareCode`) and 65021
+(`KaihenRoCommand_WriteSpareCode`) hand the caller the spare pages of its own
+code: static code with no access at all. Loader keeps such pages after the
+modules that run a Switch program on a Switch 2 (system title
+`0400000000000837`), so that those modules and the pages are 512 MB together;
+the process is charged for them and cannot use them. With nx-hbloader served
+in those modules' place (`layeredfs/README.md`), they are some 508 MB of a
+homebrew program's memory. 65020 gives whole pages of them an access: read
+and write, which makes them data of the process for good, or read-only or
+executable. 65021 writes into them first, for the pages that the process will
+not be able to write: a program puts code there as Loader puts a module's,
+written while the pages have no access and then made executable. Both refuse
+any range that is not within one region of static code with no access, so
+neither changes code that runs or memory that is in use. `kaihenProtectSpareCode`
+and `kaihenWriteSpareCode` in libkaihen send them.
+
 On `ro:dmnt`, the `KaihenRoMemoryCommand` commands give a cheat or mod program
 the running application's memory, as Atmosphère's `dmnt:cht` does: the
 application's process handle, found among RO's ldr:ro clients, and queries,
@@ -75,6 +91,8 @@ console. The AArch64 NSO build passes with warnings treated as errors.
 - `session.cpp`: client process context, NRR records, JIT commands, and
   command dispatch.
 - `code_write.cpp`: WriteCode, the writes into a client's own code.
+- `spare_code.cpp`: ProtectSpareCode and WriteSpareCode, a client's use of
+  the pages of its own code that have no access.
 - `application_memory.cpp`: the application-memory commands on `ro:dmnt`.
 - `process_memory.cpp`: RO's views of another process's memory, and the
   publication of code written through them.

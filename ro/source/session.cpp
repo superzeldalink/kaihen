@@ -13,6 +13,7 @@ extern "C" {
 #include "code_write.h"
 #include "control.h"
 #include "session.h"
+#include "spare_code.h"
 
 namespace {
 
@@ -525,6 +526,10 @@ Result runClientCommand(RoSession* s, const RoRequest& request, CommandReply* re
         return mapJitImage(s, args[0], args[1], args[2], args[3], request);
     case RoCmd_WriteCode:
         return writeCode(s, args[0], request, reply);
+    case RoCmd_ProtectSpareCode:
+        return roProtectSpareCode(s->process_handle, args[0], args[1], args[2]);
+    case RoCmd_WriteSpareCode:
+        return roWriteSpareCode(s->process_handle, args[0], request.input, request.input_size);
     default:
         return RoResult_BadRequest;
     }

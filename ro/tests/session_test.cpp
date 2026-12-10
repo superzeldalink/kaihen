@@ -2,6 +2,7 @@
 // ldr:ro contexts and the homebrew services session against mocked kernel
 // calls and providers. Replies are checked word by word.
 #include "../source/code_write.h"
+#include "../source/spare_code.h"
 #include "../source/session.h"
 #include "switch/result.h"
 extern "C" {
@@ -142,6 +143,21 @@ Result roWriteProcessCode(Handle process, const RoCodeWriteRequest& request, u64
     assert(request.payload == g_codeBytes && request.payload_size == 2 * sizeof(u32));
     g_codeWriteCount++;
     *out_written = request.count;
+    return 0;
+}
+
+// The spare code requests that the test sends.
+static u32 g_spareProtectCount;
+static u32 g_spareWriteCount;
+static const u32* g_spareBytes;
+Result roProtectSpareCode(Handle process, u64 address, u64 size, u64 permission) {
+    assert(process == 42 && address == 0x72000000 && size == 0x3000 && permission == Perm_Rx);
+    g_spareProtectCount++;
+    return 0;
+}
+Result roWriteSpareCode(Handle process, u64 address, const void* bytes, u64 size) {
+    assert(process == 42 && address == 0x72000000 && bytes == g_spareBytes && size == 2 * sizeof(u32));
+    g_spareWriteCount++;
     return 0;
 }
 
@@ -385,6 +401,29 @@ int main(void) {
     ((u64*)(write_header + 1))[1] = 2;
     roDispatch(sessions, 2, 0, words);
     assert(words[6] == 0 && words[8] == 2 && g_codeWriteCount == 1);
+
+    // ProtectSpareCode and WriteSpareCode pass their range, and the bytes,
+    // to the context's process.
+    jitRequest(words, RoCmd_ProtectSpareCode, 0x72000000, 0x3000, Perm_Rx);
+    roDispatch(sessions, 2, 0, words);
+    assert(words[6] == 0 && g_spareProtectCount == 1);
+
+    g_spareBytes = code_bytes;
+    memset(words, 0, sizeof(words));
+    HipcRequest spare = hipcMakeRequestInline(words,
+        .type = CmifCommandType_RequestWithContext,
+        .num_send_buffers = 1,
+        .num_data_words = 12,
+        .send_pid = true);
+    words[3] = 213;
+    spare.send_buffers[0] = hipcMakeBuffer(code_bytes, sizeof(code_bytes), HipcBufferMode_Normal);
+    CmifInHeader* spare_header = (CmifInHeader*)cmifGetAlignedDataStart(spare.data_words, words);
+    spare_header->magic = CMIF_IN_HEADER_MAGIC;
+    spare_header->version = 1;
+    spare_header->command_id = RoCmd_WriteSpareCode;
+    ((u64*)(spare_header + 1))[1] = 0x72000000;
+    roDispatch(sessions, 2, 0, words);
+    assert(words[6] == 0 && g_spareWriteCount == 1);
 
     // Only a recorded mapping can be unmapped.
     jitRequest(words, RoCmd_UnmapJitCode, 0x56789000, 0x12345000, 0x1000);

@@ -33,6 +33,8 @@ enum RoCmd : u32 {
     RoCmd_MapJitImage = KaihenRoCommand_MapJitImage,
     RoCmd_WriteCode = KaihenRoCommand_WriteCode,
     RoCmd_AttachProcess = KaihenRoCommand_AttachProcess,
+    RoCmd_ProtectSpareCode = KaihenRoCommand_ProtectSpareCode,
+    RoCmd_WriteSpareCode = KaihenRoCommand_WriteSpareCode,
 };
 
 /// A decoded ldr:ro request.
@@ -42,7 +44,7 @@ struct RoRequest {
     u64 pid;            ///< Sender PID, inserted by the kernel.
     Handle process;     ///< Copied handle for Initialize, AttachProcess or ProvisionHenControl, else 0.
     u64 args[4];        ///< Arguments after the PID placeholder.
-    const void* input;  ///< Byte buffer of PublishJitAlias, PublishJitRanges and WriteCode, else null.
+    const void* input;  ///< Byte buffer of PublishJitAlias, PublishJitRanges, WriteCode and WriteSpareCode, else null.
     u64 input_size;
     const void* ranges; ///< Range buffer of PublishJitRanges, MapJitImage and WriteCode, else null.
     u64 ranges_size;
