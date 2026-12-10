@@ -28,6 +28,7 @@ constexpr u64 LaunchHoldLimitNs = 15000000000ull;
 /// Its existence switches LayeredFS off at the next start of HEN.
 /// HEN's account of LayeredFS for the user, rewritten when the state changes.
 constexpr char LayeredFsStatusPath[] = "/kaihen/layeredfs/status.txt";
+constexpr char RLaunchReportPath[] = "/kaihen/layeredfs/r-launch.txt";
 constexpr Result FsPathNotFound = MAKERESULT(2, 1); // FS: path not found
 constexpr u64 OverlayExitPollNs = 250000000ull;
 constexpr Result ProcessNotFound = MAKERESULT(15, 1);
@@ -117,6 +118,14 @@ void LayeredFsController::setServiceManager(Handle sm_session) {
 }
 
 bool LayeredFsController::step() {
+    {   // (r-launch log) the last R launch's code mounts, for the user
+        const char* report = nullptr;
+        const size_t size = game_.takeRLaunchReport(&report);
+        SdWriter writer;
+        if (size && R_SUCCEEDED(writer.begin(fs_root_, RLaunchReportPath, size)) &&
+            R_SUCCEEDED(writer.write(report, size)))
+            writer.finish();
+    }
     retireExitedOverlay();
     if (status_.phase == HenLayeredFsPhase_Ready ||
         application_hook_.active()) {

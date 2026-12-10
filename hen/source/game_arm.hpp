@@ -43,6 +43,10 @@ class GameArm {
     const ounce::RetainedMemoryConfig& memoryChannel() const;
     void step();
     HenGameStatus status() const;
+    /// (r-launch log) The report of the last R launch of a Switch 1 game:
+    /// FS's code mounts during it and the views LayeredFS bound. Returns its
+    /// size and gives its text once; zero when there is no new report.
+    size_t takeRLaunchReport(const char** text);
 
   private:
     /// What a request on the parked Loader session is.
@@ -88,6 +92,7 @@ class GameArm {
     Result pollProcessExit();
     Result publishCodeFsDonor(u64 object);
     Result publishHomebrewProgram(u64 program_id);
+    void collectRLaunchReport(class LayeredFsHeapChannel& channel, u64 program_id);
     Result restoreGate(Result result, State on_success = State::WaitProcess);
     void resumeAfterRestore(State target);
     Result inspectGameRequest(const u8 request[ounce::LoaderRequestSize], GameRequest& kind,
@@ -109,6 +114,8 @@ class GameArm {
     u64 layeredfs_binding_table_ = 0;
     u64 published_donor_object_ = 0;
     u64 published_homebrew_program_ = 0;
+    size_t r_launch_report_size_ = 0;
+    bool r_launch_report_fresh_ = false;
     ounce::DomainMountConfig current_mount_ = {};
     std::optional<GameMemory> memory_;
     std::optional<GamePackage> package_;

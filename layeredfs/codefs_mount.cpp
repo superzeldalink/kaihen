@@ -11,6 +11,12 @@ namespace {
 constexpr char Hex[] = "0123456789abcdef";
 constexpr char PathPrefix[] = "/kaihen/contents/";
 constexpr char PathSuffix[] = "/exefs";
+/// (r-launch) The folder an R launch of the title reads: its main.npdm and
+/// its stubs (prepareCodeFsHomebrewMount).
+constexpr char HomebrewSuffix[] = "/homebrew";
+/// (r-launch) In a system title's homebrew folder: its modules are replaced
+/// with nx-hbloader in R launches (prepareCodeFsCompanionMount).
+constexpr char CompanionStubSuffix[] = "/homebrew/all.stub";
 constexpr char PatchRoot[] = "/kaihen/exefs_patches";
 
 struct PatchVisitorContext {
@@ -81,11 +87,13 @@ void scanPatchRoot(void* sd_filesystem,
     if (scan.status != SdTreeScanStatus::Success) workspace->patch_count = 0;
 }
 
-bool formatLoosePath(char (&path)[CodeFsModPathCapacity], uint64_t program_id) {
+bool formatLoosePath(char (&path)[CodeFsModPathCapacity], uint64_t program_id,
+                     const char* suffix = PathSuffix, bool system = false) {
     // The folder is named after the program ID with its last three hex
     // digits cleared, as contentsFolderId in storage_bindings.cpp names it.
-    if (!isApplicationProgramId(program_id)) return false;
-    const uint64_t base_id = program_id & ~0xfffull;
+    // (r-launch) A system title's folder has its whole ID.
+    if (!system && !isApplicationProgramId(program_id)) return false;
+    const uint64_t base_id = system ? program_id : program_id & ~0xfffull;
     size_t position = 0;
     for (size_t index = 0; PathPrefix[index]; index++) {
         path[position++] = PathPrefix[index];
@@ -93,8 +101,8 @@ bool formatLoosePath(char (&path)[CodeFsModPathCapacity], uint64_t program_id) {
     for (int shift = 60; shift >= 0; shift -= 4) {
         path[position++] = Hex[(base_id >> shift) & 0xf];
     }
-    for (size_t index = 0; PathSuffix[index]; index++) {
-        path[position++] = PathSuffix[index];
+    for (size_t index = 0; suffix[index]; index++) {
+        path[position++] = suffix[index];
     }
     path[position] = '\0';
     return true;
@@ -122,25 +130,30 @@ bool formatPackagePath(const char (&loose_path)[CodeFsModPathCapacity],
     return true;
 }
 
+/// Whether name ends in ".stub": it is then cut in place to the name it
+/// hides ("subsdk9.stub" to "subsdk9").
+bool cutStubName(char* name) {
+    constexpr char Suffix[] = ".stub";
+    constexpr size_t SuffixLength = sizeof(Suffix) - 1;
+    size_t length = 0;
+    while (name[length]) length++;
+    bool stub = length > SuffixLength;
+    for (size_t position = 0; stub && position < SuffixLength; position++) {
+        stub = name[length - SuffixLength + position] == Suffix[position];
+    }
+    if (stub) name[length - SuffixLength] = '\0';
+    return stub;
+}
+
 /// Splits the exefs folder's files into loose files and stubs. A stub's name
 /// is cut in place to the name it hides ("subsdk9.stub" to "subsdk9").
 void splitStubs(CodeFsMountWorkspace* workspace, size_t* loose_count,
                 size_t* stub_count) {
-    constexpr char Suffix[] = ".stub";
-    constexpr size_t SuffixLength = sizeof(Suffix) - 1;
     *loose_count = 0;
     *stub_count = 0;
     for (size_t index = 0; index < workspace->loose_count; index++) {
         CodeFsScannedFile& file = workspace->loose_files[index];
-        size_t length = 0;
-        while (file.name[length]) length++;
-        bool stub = length > SuffixLength;
-        for (size_t position = 0; stub && position < SuffixLength; position++) {
-            stub = file.name[length - SuffixLength + position] ==
-                   Suffix[position];
-        }
-        if (stub) {
-            file.name[length - SuffixLength] = '\0';
+        if (cutStubName(file.name)) {
             workspace->stub_names[(*stub_count)++] = file.name;
         } else {
             workspace->loose_specs[(*loose_count)++] = {file.name, file.size};
@@ -148,30 +161,38 @@ void splitStubs(CodeFsMountWorkspace* workspace, size_t* loose_count,
     }
 }
 
-/// True when the exefs folder has a main.npdm with the native ACID and ACI0.
-bool hasLoosePolicy(void* native_filesystem, void* sd_filesystem,
-                    const CodeFsFileMethods& methods,
-                    const CodeFsMountWorkspace* workspace,
-                    size_t loose_count) {
-    constexpr char Name[] = "main.npdm";
-    bool found = false;
-    for (size_t index = 0; index < loose_count && !found; index++) {
-        const char* name = workspace->loose_specs[index].name;
-        size_t position = 0;
-        while (position < sizeof(Name) && name[position] == Name[position] &&
-               name[position])
-            position++;
-        found = position == sizeof(Name) - 1 && !name[position];
-    }
-    if (!found) return false;
-    char path[CodeFsModPathCapacity + sizeof(Name) + 1];
+constexpr char LoosePolicyName[] = "main.npdm";
+using LoosePolicyPath = char[CodeFsModPathCapacity + sizeof(LoosePolicyName) + 1];
+
+/// The exefs folder's main.npdm: loose_path, '/' and the name.
+void formatLoosePolicyPath(const CodeFsMountWorkspace* workspace,
+                           LoosePolicyPath& path) {
     size_t used = 0;
     for (; used < CodeFsModPathCapacity - 1 && workspace->loose_path[used];
          used++)
         path[used] = workspace->loose_path[used];
     path[used++] = '/';
-    for (size_t index = 0; index < sizeof(Name); index++)
-        path[used++] = Name[index];
+    for (size_t index = 0; index < sizeof(LoosePolicyName); index++)
+        path[used++] = LoosePolicyName[index];
+}
+
+/// True when the exefs folder has a main.npdm with the native ACID and ACI0.
+bool hasLoosePolicy(void* native_filesystem, void* sd_filesystem,
+                    const CodeFsFileMethods& methods,
+                    const CodeFsMountWorkspace* workspace,
+                    size_t loose_count) {
+    bool found = false;
+    for (size_t index = 0; index < loose_count && !found; index++) {
+        const char* name = workspace->loose_specs[index].name;
+        size_t position = 0;
+        while (position < sizeof(LoosePolicyName) &&
+               name[position] == LoosePolicyName[position] && name[position])
+            position++;
+        found = position == sizeof(LoosePolicyName) - 1 && !name[position];
+    }
+    if (!found) return false;
+    LoosePolicyPath path;
+    formatLoosePolicyPath(workspace, path);
     return sameSignedCodeFsPolicy(native_filesystem, sd_filesystem, path,
                                   methods);
 }
@@ -192,6 +213,8 @@ void resetWorkspace(CodeFsMountWorkspace* workspace) {
     workspace->native_count = 0;
     workspace->program_id = 0;
     workspace->rtld_path[0] = '\0';
+    workspace->rtld_as_main = false;
+    workspace->rtld_as_all = false;
     workspace->module_path[0] = '\0';
 }
 
@@ -255,22 +278,64 @@ CodeFsMountResult prepareCodeFsHomebrewMount(
 
     // One loose file, rtld, opened from rtld_path (codefs_runtime.cpp).
     workspace->loose_specs[0] = {"rtld", loader_size};
+    size_t loose_count = 1;
     size_t position = 0;
     for (; HomebrewLoaderPath[position]; position++)
         workspace->rtld_path[position] = HomebrewLoaderPath[position];
     workspace->rtld_path[position] = '\0';
+    // (r-launch) The title's homebrew folder, read by R launches only, may
+    // have stubs and a main.npdm. A stub leaves that module of the game out;
+    // with main.stub, nx-hbloader is served as main as well (Loader needs a
+    // main, and the game's is never run). A main.npdm with the game's own
+    // ACID and ACI0 replaces the game's, as one in exefs/ does for a mod
+    // view: only the fields before them, like the system resource size, are
+    // its own. It is opened from loose_path (codefs_runtime.cpp).
+    size_t stub_count = 0;
+    bool loose_policy = false;
+    if (formatLoosePath(workspace->loose_path, identity.program_id,
+                        HomebrewSuffix)) {
+        size_t folder_count = 0;
+        const CodeFsScanResult folder = scanCodeFsDirectory(
+            sd_filesystem, workspace->loose_path, directory_methods,
+            &workspace->directory_entry, workspace->loose_files,
+            CodeFsMaxFiles, &folder_count);
+        if (folder.status != CodeFsScanStatus::Success) folder_count = 0;
+        for (size_t index = 0; index < folder_count; index++) {
+            char* const name = workspace->loose_files[index].name;
+            if (!cutStubName(name)) continue;
+            workspace->stub_names[stub_count++] = name;
+            if (name[0] == 'm' && name[1] == 'a' && name[2] == 'i' &&
+                name[3] == 'n' && !name[4] && !workspace->rtld_as_main) {
+                workspace->rtld_as_main = true;
+                workspace->loose_specs[loose_count++] = {"main", loader_size};
+            }
+        }
+        LoosePolicyPath policy_path;
+        formatLoosePolicyPath(workspace, policy_path);
+        uint64_t policy_size = 0;
+        loose_policy =
+            sdFileSize(sd_filesystem, file_methods, policy_path, &policy_size) &&
+            sameSignedCodeFsPolicy(native_filesystem, sd_filesystem,
+                                   policy_path, file_methods);
+        if (loose_policy)
+            workspace->loose_specs[loose_count++] = {LoosePolicyName,
+                                                     policy_size};
+    }
+    if (!loose_policy) workspace->loose_path[0] = '\0';
     makeSpecs(workspace->native_files, native_count, workspace->native_specs);
     const CodeFsViewSources sources = {
         workspace->native_specs, native_count,
         nullptr, 0, false,
-        workspace->loose_specs, 1,
-        nullptr, 0,
+        workspace->loose_specs, loose_count,
+        workspace->stub_names, stub_count,
+        loose_policy,
     };
     size_t view_count = 0;
     const CodeFsViewResult view_result = buildCodeFsView(
         sources, workspace->view, CodeFsMaxFiles, &view_count);
     if (view_result != CodeFsViewResult::Success) {
         workspace->rtld_path[0] = '\0';
+        workspace->rtld_as_main = false;
         return {CodeFsMountStatus::NativeOnly, identity.status, native_scan,
                 view_result};
     }
@@ -278,6 +343,63 @@ CodeFsMountResult prepareCodeFsHomebrewMount(
     workspace->view_count = view_count;
     return {CodeFsMountStatus::Ready, identity.status, native_scan,
             view_result};
+}
+
+CodeFsMountResult prepareCodeFsCompanionMount(
+    void* native_filesystem, void* sd_filesystem,
+    uint64_t requested_program_id, const CodeFsFileMethods& file_methods,
+    const CodeFsDirectoryMethods& directory_methods,
+    CodeFsMountWorkspace* workspace) {
+    const CodeFsScanResult no_scan = {CodeFsScanStatus::InvalidInput, 0};
+    CodeFsMountResult result = {CodeFsMountStatus::NativeOnly,
+                                CodeFsIdentityStatus::Success, no_scan,
+                                CodeFsViewResult::InvalidInput};
+    resetWorkspace(workspace);
+    uint64_t size = 0;
+    uint64_t loader_size = 0;
+    if (!formatLoosePath(workspace->loose_path, requested_program_id,
+                         CompanionStubSuffix, true) ||
+        !sdFileSize(sd_filesystem, file_methods, workspace->loose_path, &size) ||
+        !sdFileSize(sd_filesystem, file_methods, HomebrewLoaderPath, &loader_size))
+        return result;
+    workspace->loose_path[0] = '\0';
+    size_t native_count = 0;
+    result.scan = scanCodeFsDirectory(
+        native_filesystem, "/", directory_methods,
+        &workspace->directory_entry, workspace->native_files,
+        CodeFsMaxFiles, &native_count);
+    if (result.scan.status != CodeFsScanStatus::Success) return result;
+    // Every file without an extension is a module: nx-hbloader in its place.
+    size_t loose_count = 0;
+    for (size_t index = 0; index < native_count; index++) {
+        const char* const name = workspace->native_files[index].name;
+        bool module = true;
+        for (size_t position = 0; name[position]; position++)
+            if (name[position] == '.') module = false;
+        if (module) workspace->loose_specs[loose_count++] = {name, loader_size};
+    }
+    makeSpecs(workspace->native_files, native_count, workspace->native_specs);
+    const CodeFsViewSources sources = {
+        workspace->native_specs, native_count,
+        nullptr, 0, false,
+        workspace->loose_specs, loose_count,
+        workspace->stub_names, 0,
+        false,
+    };
+    size_t view_count = 0;
+    result.view_result = buildCodeFsView(sources, workspace->view, CodeFsMaxFiles,
+                                  &view_count);
+    if (result.view_result != CodeFsViewResult::Success) return result;
+    size_t position = 0;
+    for (; HomebrewLoaderPath[position]; position++)
+        workspace->rtld_path[position] = HomebrewLoaderPath[position];
+    workspace->rtld_path[position] = '\0';
+    workspace->rtld_as_all = true;
+    workspace->program_id = requested_program_id;
+    workspace->native_count = native_count;
+    workspace->view_count = view_count;
+    result.status = CodeFsMountStatus::Ready;
+    return result;
 }
 
 CodeFsMountResult prepareCodeFsMount(void* native_filesystem,

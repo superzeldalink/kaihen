@@ -14,7 +14,7 @@ int sd_fs = 2;
 uint8_t policy[0x100] = {};
 /// The main.npdm in the exefs folder, when not empty.
 std::vector<uint8_t> loose_policy;
-constexpr char LoosePolicyPath[] =
+const char* loose_policy_path =
     "/kaihen/contents/0400000000016000/exefs/main.npdm";
 bool loose_folder_exists = true;
 bool patch_folder_exists = false;
@@ -50,6 +50,11 @@ FakeDirectory patch_set = {};
 bool loader_exists = true;
 int loader_file = 3;
 constexpr int64_t LoaderSize = 0x12000;
+/// (r-launch) all.stub in a system title's homebrew folder, when present.
+bool companion_stub_exists = false;
+int companion_stub_file = 5;
+constexpr char CompanionStubPath[] =
+    "/kaihen/contents/0400000000000837/homebrew/all.stub";
 /// kaiHEN's attach module on SD, when present.
 bool module_exists = true;
 int module_file = 4;
@@ -76,7 +81,12 @@ uint32_t openFile(void* fs, CodeFsFileOutput* out, const char* path,
         return 0;
     }
     assert(fs == &sd_fs);
-    if (std::strcmp(path, LoosePolicyPath) == 0) {
+    if (std::strcmp(path, CompanionStubPath) == 0) {
+        if (!companion_stub_exists) return 0x202;
+        *out->value = &companion_stub_file;
+        return 0;
+    }
+    if (std::strcmp(path, loose_policy_path) == 0) {
         if (loose_policy.empty()) return 0x202;
         *out->value = &loose_policy;
         return 0;
@@ -118,6 +128,10 @@ uint32_t sizeFile(void* file, int64_t* out) {
         *out = ModuleSize;
         return 0;
     }
+    if (file == &companion_stub_file) {
+        *out = 1;
+        return 0;
+    }
     size_t length = 0;
     fileBytes(file, &length);
     *out = length;
@@ -125,7 +139,8 @@ uint32_t sizeFile(void* file, int64_t* out) {
 }
 
 void releaseFile(void* file) {
-    if (file == &loader_file || file == &module_file) return;
+    if (file == &loader_file || file == &module_file ||
+        file == &companion_stub_file) return;
     size_t length = 0;
     fileBytes(file, &length);
 }
@@ -471,6 +486,157 @@ int main() {
         workspace.view, workspace.view_count, "/main");
     assert(native_main && native_main->source == CodeFsSource::Native &&
            native_main->size == 100);
+
+    // (r-launch) A main.npdm in the title's homebrew folder with the game's
+    // ACID and ACI0 is served in place of the native one, from that folder;
+    // the folder's other files (main, extra) are not.
+    loose_policy_path = "/kaihen/contents/010056b015fe8000/homebrew/main.npdm";
+    loose_policy.assign(policy, policy + sizeof(policy));
+    loose_policy[0x16] = 0x00;
+    loose_policy[0x17] = 0x04;  // (the system resource size: 64 MiB)
+    result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
+                                        file_methods, directory_methods,
+                                        &workspace);
+    assert(result.status == CodeFsMountStatus::Ready);
+    assert(workspace.view_count == 4 && workspace.loose_count == 0);
+    assert(std::strcmp(workspace.rtld_path, HomebrewLoaderPath) == 0);
+    assert(std::strcmp(workspace.loose_path,
+                       "/kaihen/contents/010056b015fe8000/homebrew") == 0);
+    assert(std::strcmp(observed_loose_path,
+                       "/kaihen/contents/010056b015fe8000/homebrew") == 0);
+    assert(!workspace.rtld_as_main);
+    const CodeFsViewEntry* npdm_entry = findCodeFsViewEntry(
+        workspace.view, workspace.view_count, "/main.npdm");
+    assert(npdm_entry && npdm_entry->source == CodeFsSource::Loose &&
+           npdm_entry->source_index == 1 &&
+           npdm_entry->size == sizeof(policy));
+    assert(std::strcmp(workspace.loose_specs[1].name, "main.npdm") == 0);
+    rtld = findCodeFsViewEntry(workspace.view, workspace.view_count, "/rtld");
+    assert(rtld && rtld->source == CodeFsSource::Loose &&
+           rtld->source_index == 0);
+    native_main = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                                      "/main");
+    assert(native_main && native_main->source == CodeFsSource::Native);
+    assert(!findCodeFsViewEntry(workspace.view, workspace.view_count,
+                                "/extra"));
+
+    // One whose ACI0 or ACID differs from the game's is not.
+    for (const size_t changed : {size_t{0x85}, size_t{0xa1}}) {
+        loose_policy[changed] ^= 1;
+        result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
+                                            file_methods, directory_methods,
+                                            &workspace);
+        npdm_entry = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                                         "/main.npdm");
+        assert(result.status == CodeFsMountStatus::Ready &&
+               workspace.view_count == 4 && workspace.loose_path[0] == '\0' &&
+               npdm_entry && npdm_entry->source == CodeFsSource::Native);
+        loose_policy[changed] ^= 1;
+    }
+    loose_policy.clear();
+    result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
+                                        file_methods, directory_methods,
+                                        &workspace);
+    npdm_entry = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                                     "/main.npdm");
+    assert(result.status == CodeFsMountStatus::Ready &&
+           workspace.loose_path[0] == '\0' && npdm_entry &&
+           npdm_entry->source == CodeFsSource::Native);
+
+    // (r-launch) Stubs in the homebrew folder leave the game's modules out.
+    // With main.stub, nx-hbloader is main as well; rtld and main.npdm stay.
+    const CodeFsFileSpec homebrew_stubs[] = {
+        {"main.stub", 0}, {"sdk.stub", 0}, {"subsdk9.stub", 0},
+        {"rtld.stub", 0}, {"main.npdm.stub", 0}, {"._main.stub", 4096},
+        {"main.npdm", 0x100},
+    };
+    loose_files = homebrew_stubs;
+    loose_file_count = 7;
+    loose_policy.assign(policy, policy + sizeof(policy));
+    result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
+                                        file_methods, directory_methods,
+                                        &workspace);
+    assert(result.status == CodeFsMountStatus::Ready);
+    assert(workspace.rtld_as_main && workspace.view_count == 3);
+    rtld = findCodeFsViewEntry(workspace.view, workspace.view_count, "/rtld");
+    assert(rtld && rtld->source == CodeFsSource::Loose &&
+           rtld->source_index == 0 && rtld->size == LoaderSize);
+    native_main = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                                      "/main");
+    assert(native_main && native_main->source == CodeFsSource::Loose &&
+           native_main->source_index == 1 && native_main->size == LoaderSize);
+    assert(std::strcmp(workspace.loose_specs[1].name, "main") == 0);
+    npdm_entry = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                                     "/main.npdm");
+    assert(npdm_entry && npdm_entry->source == CodeFsSource::Loose &&
+           npdm_entry->source_index == 2);
+    assert(!findCodeFsViewEntry(workspace.view, workspace.view_count, "/sdk"));
+
+    // Without main.stub the game's main stays; sdk is still left out.
+    const CodeFsFileSpec sdk_stub[] = {{"sdk.stub", 0}};
+    loose_files = sdk_stub;
+    loose_file_count = 1;
+    loose_policy.clear();
+    result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
+                                        file_methods, directory_methods,
+                                        &workspace);
+    assert(result.status == CodeFsMountStatus::Ready);
+    assert(!workspace.rtld_as_main && workspace.view_count == 3);
+    native_main = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                                      "/main");
+    assert(native_main && native_main->source == CodeFsSource::Native);
+    assert(!findCodeFsViewEntry(workspace.view, workspace.view_count, "/sdk"));
+
+    // Without the folder, the R launch is as before.
+    loose_folder_exists = false;
+    result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
+                                        file_methods, directory_methods,
+                                        &workspace);
+    assert(result.status == CodeFsMountStatus::Ready &&
+           !workspace.rtld_as_main && workspace.view_count == 4);
+    loose_folder_exists = true;
+    loose_files = default_loose_files;
+    loose_file_count = 3;
+    loose_policy_path = "/kaihen/contents/0400000000016000/exefs/main.npdm";
+
+    // (r-launch) The system title whose modules join a Switch 1 game's
+    // process: native without all.stub in its homebrew folder; with it,
+    // each module is nx-hbloader and the other files stay.
+    constexpr uint64_t companion_id = 0x0400000000000837;
+    result = prepareCodeFsCompanionMount(&native_fs, &sd_fs, companion_id,
+                                         file_methods, directory_methods,
+                                         &workspace);
+    assert(result.status == CodeFsMountStatus::NativeOnly &&
+           workspace.view_count == 0 && !workspace.rtld_as_all &&
+           workspace.program_id == 0);
+    companion_stub_exists = true;
+    result = prepareCodeFsCompanionMount(&native_fs, &sd_fs, companion_id,
+                                         file_methods, directory_methods,
+                                         &workspace);
+    assert(result.status == CodeFsMountStatus::Ready &&
+           workspace.rtld_as_all && workspace.view_count == 3 &&
+           workspace.native_count == 3 &&
+           workspace.program_id == companion_id &&
+           workspace.loose_path[0] == '\0' &&
+           std::strcmp(workspace.rtld_path, HomebrewLoaderPath) == 0);
+    for (const char* module : {"/main", "/sdk"}) {
+        const CodeFsViewEntry* entry = findCodeFsViewEntry(
+            workspace.view, workspace.view_count, module);
+        assert(entry && entry->source == CodeFsSource::Loose &&
+               entry->size == LoaderSize);
+    }
+    npdm_entry = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                                     "/main.npdm");
+    assert(npdm_entry && npdm_entry->source == CodeFsSource::Native);
+    // Without nx-hbloader the mount stays native.
+    loader_exists = false;
+    result = prepareCodeFsCompanionMount(&native_fs, &sd_fs, companion_id,
+                                         file_methods, directory_methods,
+                                         &workspace);
+    assert(result.status == CodeFsMountStatus::NativeOnly &&
+           workspace.view_count == 0);
+    loader_exists = true;
+    companion_stub_exists = false;
 
     // A 32-bit game cannot run nx-hbloader: it starts normally.
     policy[0xc] = 0;

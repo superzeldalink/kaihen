@@ -87,6 +87,14 @@ struct CodeFsFileBinding {
 
 // FS-owned writable memory, separate from the mapped RX resident. An object
 // may be prepared by one worker while other workers forward it natively.
+/// (r-launch log) One code mount that FS answered.
+constexpr size_t CodeFsMountLogCapacity = 16;
+struct CodeFsMountLogEntry {
+    uint64_t program_id;
+    uint32_t result;
+    uint32_t reserved;
+};
+
 struct CodeFsBindingTable {
     uint32_t claim_lock;
     uint32_t directory_claim_lock;
@@ -105,6 +113,13 @@ struct CodeFsBindingTable {
     CodeFsBinding slots[CodeFsBindingCapacity];
     CodeFsDirectoryBinding directories[CodeFsDirectoryCapacity];
     CodeFsFileBinding files[CodeFsFileCapacity];
+    // (r-launch log) The code mounts FS has answered, the latest
+    // CodeFsMountLogCapacity of them: each one's program ID and result. HEN
+    // clears the count before an R launch and writes the mounts of that
+    // launch to /kaihen/layeredfs/r-launch.txt.
+    uint32_t mount_log_count;
+    uint32_t mount_log_reserved;
+    CodeFsMountLogEntry mount_log[CodeFsMountLogCapacity];
 };
 
 enum class CodeFsBindingLookup {

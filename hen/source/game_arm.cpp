@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include <cstdio>
 #include <cstring>
 #include <switch.h>
 #include "game_arm.hpp"
@@ -218,11 +219,122 @@ Result GameArm::publishHomebrewProgram(u64 program_id) {
         rc = channel.read(address, &observed, sizeof(observed));
         if (R_SUCCEEDED(rc) && observed != program_id) rc = UnexpectedState;
     }
+    // (r-launch log) The mounts are counted from here for an R launch, and
+    // read when it is over. Neither can fail the launch.
+    if (R_SUCCEEDED(rc) && program_id) {
+        const u32 none = 0;
+        channel.write(layeredfs_binding_table_ +
+            offsetof(LayeredFs::CodeFsBindingTable, mount_log_count),
+            &none, sizeof(none));
+    } else if (R_SUCCEEDED(rc) && published_homebrew_program_) {
+        collectRLaunchReport(channel, published_homebrew_program_);
+    }
     const Result restore = channel.restore();
     if (R_FAILED(rc)) return rc;
     if (R_FAILED(restore)) return restore;
     published_homebrew_program_ = program_id;
     return 0;
+}
+
+/// (r-launch log) The report's text: not in GameArm, which is on main's stack.
+static char RLaunchReport[6144];
+
+/// (r-launch log) Reads FS's log of code mounts and the bound views from the
+/// binding table, as text for /kaihen/layeredfs/r-launch.txt.
+void GameArm::collectRLaunchReport(LayeredFsHeapChannel& channel,
+                                   u64 program_id) {
+    using namespace LayeredFs;
+    char* const text = RLaunchReport;
+    const size_t room = sizeof(RLaunchReport);
+    size_t used = 0;
+    const auto add = [&](const char* format, auto... values) {
+        if (used >= room - 1) return;
+        const int n = std::snprintf(text + used, room - used, format, values...);
+        if (n > 0) used += static_cast<size_t>(n) < room - used ?
+            static_cast<size_t>(n) : room - used - 1;
+    };
+    const u64 table = layeredfs_binding_table_;
+    u32 count = 0;
+    CodeFsMountLogEntry log[CodeFsMountLogCapacity] = {};
+    if (R_FAILED(channel.read(table + offsetof(CodeFsBindingTable, mount_log_count),
+                              &count, sizeof(count))) ||
+        R_FAILED(channel.read(table + offsetof(CodeFsBindingTable, mount_log),
+                              log, sizeof(log)))) {
+        add("R launch of %016lx: FS's log could not be read\n", program_id);
+    } else {
+        add("R launch of %016lx: FS answered %u code mounts before the "
+            "process was made\n", program_id, static_cast<unsigned>(count));
+        const u32 shown = count < CodeFsMountLogCapacity ?
+            count : static_cast<u32>(CodeFsMountLogCapacity);
+        for (u32 k = 0; k < shown; k++) {
+            const CodeFsMountLogEntry& entry =
+                log[(count - shown + k) % CodeFsMountLogCapacity];
+            add("  mount of %016lx: result 0x%x\n", entry.program_id,
+                static_cast<unsigned>(entry.result));
+        }
+    }
+    for (size_t slot = 0; slot < CodeFsBindingCapacity; slot++) {
+        const u64 binding = table + offsetof(CodeFsBindingTable, slots) +
+            slot * sizeof(CodeFsBinding);
+        const u64 workspace = binding + offsetof(CodeFsBinding, workspace);
+        u32 state = 0;
+        u64 slot_program = 0, native_count = 0, view_count = 0;
+        if (R_FAILED(channel.read(binding + offsetof(CodeFsBinding, state),
+                                  &state, sizeof(state))) ||
+            R_FAILED(channel.read(workspace +
+                    offsetof(CodeFsMountWorkspace, program_id),
+                    &slot_program, sizeof(slot_program))) ||
+            R_FAILED(channel.read(workspace +
+                    offsetof(CodeFsMountWorkspace, native_count),
+                    &native_count, sizeof(native_count))) ||
+            R_FAILED(channel.read(workspace +
+                    offsetof(CodeFsMountWorkspace, view_count),
+                    &view_count, sizeof(view_count))))
+            break;
+        add("view %u: state %u, program %016lx, %u native files, %u in the view\n",
+            static_cast<unsigned>(slot), static_cast<unsigned>(state),
+            slot_program, static_cast<unsigned>(native_count),
+            static_cast<unsigned>(view_count));
+        if (!slot_program) continue;
+        if (native_count > CodeFsMaxFiles) native_count = CodeFsMaxFiles;
+        if (view_count > CodeFsMaxFiles) view_count = CodeFsMaxFiles;
+        for (u64 k = 0; k < native_count; k++) {
+            const u64 file = workspace +
+                offsetof(CodeFsMountWorkspace, native_files) +
+                k * sizeof(CodeFsScannedFile);
+            char name[33] = {};
+            u64 size = 0;
+            if (R_FAILED(channel.read(file, name, sizeof(name) - 1)) ||
+                R_FAILED(channel.read(file + offsetof(CodeFsScannedFile, size),
+                                      &size, sizeof(size))))
+                break;
+            add("  native %s: %lu bytes\n", name, size);
+        }
+        for (u64 k = 0; k < view_count; k++) {
+            const u64 entry = workspace + offsetof(CodeFsMountWorkspace, view) +
+                k * sizeof(CodeFsViewEntry);
+            char name[33] = {};
+            u64 size = 0;
+            u32 source = 0;
+            if (R_FAILED(channel.read(entry, name, sizeof(name) - 1)) ||
+                R_FAILED(channel.read(entry + offsetof(CodeFsViewEntry, size),
+                                      &size, sizeof(size))) ||
+                R_FAILED(channel.read(entry + offsetof(CodeFsViewEntry, source),
+                                      &source, sizeof(source))))
+                break;
+            add("  in the view %s: %lu bytes, source %u\n", name, size,
+                static_cast<unsigned>(source));
+        }
+    }
+    r_launch_report_size_ = used;
+    r_launch_report_fresh_ = used != 0;
+}
+
+size_t GameArm::takeRLaunchReport(const char** text) {
+    if (!r_launch_report_fresh_) return 0;
+    r_launch_report_fresh_ = false;
+    *text = RLaunchReport;
+    return r_launch_report_size_;
 }
 
 Result GameArm::publishCodeFsDonor(u64 object) {

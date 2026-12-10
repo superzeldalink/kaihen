@@ -36,6 +36,12 @@ struct CodeFsMountWorkspace {
     /// For an R launch of a Switch 1 game (prepareCodeFsHomebrewMount): the
     /// SD file served as the game's rtld. Empty for a mod view.
     char rtld_path[CodeFsModPathCapacity];
+    /// (r-launch) An R launch whose homebrew folder has main.stub: the game's
+    /// main is left out and rtld_path is served as main too.
+    bool rtld_as_main;
+    /// (r-launch) A system title's mount in an R launch
+    /// (prepareCodeFsCompanionMount): rtld_path is served as every loose file.
+    bool rtld_as_all;
     /// The SD file of kaiHEN's attach module when the view has it, else empty.
     char module_path[CodeFsModPathCapacity];
     char package_path[CodeFsModPathCapacity];
@@ -91,6 +97,19 @@ inline constexpr char HomebrewLoaderPath[] = "/kaihen/bin/game/main";
 /// which cannot run nx-hbloader, or a missing nx-hbloader leaves the native
 /// CodeFS (NativeOnly), and the game starts normally.
 CodeFsMountResult prepareCodeFsHomebrewMount(
+    void* native_filesystem, void* sd_filesystem,
+    uint64_t requested_program_id, const CodeFsFileMethods& file_methods,
+    const CodeFsDirectoryMethods& directory_methods,
+    CodeFsMountWorkspace* workspace);
+
+/// (r-launch) Prepares the view of a system title's code mount made while a
+/// Switch 1 game is R-launched: the modules the system adds to a Switch 1
+/// game's process (title 0400000000000837 on system 20.0.0). When
+/// /kaihen/contents/<that title's whole ID>/homebrew/all.stub is there and
+/// not empty, each of its modules is served as nx-hbloader, which is small
+/// and never run there, so that their memory is the homebrew's. Otherwise
+/// the mount stays native (NativeOnly).
+CodeFsMountResult prepareCodeFsCompanionMount(
     void* native_filesystem, void* sd_filesystem,
     uint64_t requested_program_id, const CodeFsFileMethods& file_methods,
     const CodeFsDirectoryMethods& directory_methods,

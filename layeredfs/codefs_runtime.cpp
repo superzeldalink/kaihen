@@ -79,9 +79,11 @@ bool makeModuleFilePath(CodeFsBinding* slot) {
 }
 
 bool makeLooseFilePath(CodeFsBinding* slot, const char* name) {
-    // An R launch of a Switch 1 game serves nx-hbloader as its rtld.
+    // An R launch of a Switch 1 game serves nx-hbloader as its rtld, and
+    // (r-launch) as its main when the game's is left out.
     const char* const rtld = slot->workspace.rtld_path;
-    if (rtld[0] && sameName(name, "rtld")) {
+    if (rtld[0] && (slot->workspace.rtld_as_all || sameName(name, "rtld") ||
+                    (slot->workspace.rtld_as_main && sameName(name, "main")))) {
         size_t length = 0;
         for (; rtld[length]; length++) slot->open_path[length] = rtld[length];
         slot->open_path[length] = '\0';
@@ -137,10 +139,21 @@ extern "C" void layeredfsObserveCodeFsMount(
     uint64_t requested_program_id) {
     using namespace LayeredFs;
     if (!layeredfsCodeFsBindings) return;
+    {   // (r-launch log) every code mount, a system program's too
+        CodeFsMountLogEntry& entry = layeredfsCodeFsBindings->mount_log[
+            layeredfsCodeFsBindings->mount_log_count++ % CodeFsMountLogCapacity];
+        entry.program_id = requested_program_id;
+        entry.result = result;
+    }
     if (result || !output || !output->value || !*output->value ||
         !layeredfsSdFilesystem ||
-        !layeredfsFsFileRead || !layeredfsCodeFsOpenFileOriginal ||
-        !isApplicationProgramId(requested_program_id)) return;
+        !layeredfsFsFileRead || !layeredfsCodeFsOpenFileOriginal) return;
+    // (r-launch) A system title's mount is looked at only during an R launch.
+    const uint64_t homebrew_id =
+        __atomic_load_n(&layeredfsCodeFsBindings->homebrew_program_id,
+                        __ATOMIC_ACQUIRE);
+    const bool application = isApplicationProgramId(requested_program_id);
+    if (!application && !homebrew_id) return;
 
     // The native mount returns the wrapper base through the output slot.
     // Its filesystem interface is at +8, like the qualified SD wrapper.
@@ -150,10 +163,12 @@ extern "C" void layeredfsObserveCodeFsMount(
                                             filesystem);
     if (!slot) return;
 
-    const bool homebrew =
-        __atomic_load_n(&layeredfsCodeFsBindings->homebrew_program_id,
-                        __ATOMIC_ACQUIRE) == requested_program_id;
-    const CodeFsMountResult prepared = homebrew
+    const bool homebrew = homebrew_id == requested_program_id;
+    const CodeFsMountResult prepared = !application
+        ? prepareCodeFsCompanionMount(filesystem, layeredfsSdFilesystem,
+                                      requested_program_id, fileMethods(),
+                                      directoryMethods(), &slot->workspace)
+        : homebrew
         ? prepareCodeFsHomebrewMount(filesystem, layeredfsSdFilesystem,
                                      requested_program_id, fileMethods(),
                                      directoryMethods(), &slot->workspace)
