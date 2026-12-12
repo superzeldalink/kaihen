@@ -304,6 +304,9 @@ void testSystemResource(const CodeFsFileMethods& file_methods,
     static CodeFsMountWorkspace workspace;
     loose_folder_exists = false;
     patch_folder_exists = false;
+    // (testAttachModule leaves these at a list of its own.)
+    loose_files = default_loose_files;
+    loose_file_count = 3;
     package.clear();
     loose_policy.clear();
     policy[0xc] = 1;
@@ -353,6 +356,7 @@ void testSystemResource(const CodeFsFileMethods& file_methods,
     std::memcpy(policy + 0x90, &switch1_id, sizeof(switch1_id));
     sysres_path = "/kaihen/contents/010056b015fe8000/sysres";
     set("64\r\n");
+    loose_folder_exists = true;
     result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
                                         file_methods, directory_methods,
                                         &workspace);
@@ -361,6 +365,33 @@ void testSystemResource(const CodeFsFileMethods& file_methods,
     npdm = findCodeFsViewEntry(workspace.view, workspace.view_count,
                                "/main.npdm");
     assert(npdm && npdm->source == CodeFsSource::Native);
+    // A homebrew/main.npdm that is not the game's signed one (a note left in
+    // place of an edited copy) is ignored: the native one, with the setting.
+    const char note[] = "Not a main.npdm: replaced by ../sysres.\n";
+    const char* const saved_policy_path = loose_policy_path;
+    loose_policy_path = "/kaihen/contents/010056b015fe8000/homebrew/main.npdm";
+    loose_policy.assign(note, note + sizeof(note) - 1);
+    result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
+                                        file_methods, directory_methods,
+                                        &workspace);
+    assert(result.status == CodeFsMountStatus::Ready);
+    assert(workspace.system_resource_size == 64u << 20);
+    npdm = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                               "/main.npdm");
+    assert(npdm && npdm->source == CodeFsSource::Native);
+    // The same note in exefs/, for the mod view.
+    loose_policy_path = "/kaihen/contents/010056b015fe8000/exefs/main.npdm";
+    result = prepareCodeFsMount(&native_fs, &sd_fs, switch1_id, file_methods,
+                                directory_methods, &workspace, false);
+    assert(result.status == CodeFsMountStatus::Ready);
+    assert(workspace.system_resource_size == 64u << 20);
+    npdm = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                               "/main.npdm");
+    assert(npdm && npdm->source == CodeFsSource::Native);
+    loose_policy.clear();
+    loose_policy_path = saved_policy_path;
+    loose_folder_exists = false;
+
     sysres_setting.clear();
     result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
                                         file_methods, directory_methods,
