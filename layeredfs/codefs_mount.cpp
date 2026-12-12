@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "codefs_mount.hpp"
 
+#include "codefs_sysres.hpp"
 #include "signed_policy.hpp"
 
 #include "program_id.hpp"
@@ -17,6 +18,8 @@ constexpr char HomebrewSuffix[] = "/homebrew";
 /// (r-launch) In a system title's homebrew folder: its modules are replaced
 /// with nx-hbloader in R launches (prepareCodeFsCompanionMount).
 constexpr char CompanionStubSuffix[] = "/homebrew/all.stub";
+/// (sysres) The title's system resource setting (codefs_sysres.hpp).
+constexpr char SystemResourceSuffix[] = "/sysres";
 constexpr char PatchRoot[] = "/kaihen/exefs_patches";
 
 struct PatchVisitorContext {
@@ -211,6 +214,7 @@ void resetWorkspace(CodeFsMountWorkspace* workspace) {
     workspace->has_package = false;
     workspace->patch_count = 0;
     workspace->native_count = 0;
+    workspace->system_resource_size = 0;
     workspace->program_id = 0;
     workspace->rtld_path[0] = '\0';
     workspace->rtld_as_main = false;
@@ -230,6 +234,28 @@ bool sdFileSize(void* sd_filesystem, const CodeFsFileMethods& methods,
     methods.release(file);
     *size = static_cast<uint64_t>(signed_size);
     return sized;
+}
+
+/// (sysres) The system resource size, in bytes, that the title's sysres file
+/// asks for, or 0 without a valid one.
+uint32_t readSystemResourceSetting(void* sd_filesystem,
+                                   const CodeFsFileMethods& methods,
+                                   uint64_t program_id) {
+    char path[CodeFsModPathCapacity];
+    if (!formatLoosePath(path, program_id, SystemResourceSuffix)) return 0;
+    void* file = nullptr;
+    CodeFsFileOutput output = {&file};
+    if (methods.open(sd_filesystem, &output, path, 1) || !file) return 0;
+    uint8_t text[SystemResourceSettingCapacity];
+    int64_t size = 0;
+    uint64_t count = 0;
+    const CodeFsFileBuffer buffer = {text, sizeof(text)};
+    const bool read = !methods.get_size(file, &size) && size > 0 &&
+        static_cast<uint64_t>(size) <= sizeof(text) &&
+        !methods.read(file, &count, 0, &buffer, size, 0) &&
+        count == static_cast<uint64_t>(size);
+    methods.release(file);
+    return read ? parseSystemResourceSetting(text, count) : 0;
 }
 
 } // namespace
@@ -265,6 +291,9 @@ CodeFsMountResult prepareCodeFsHomebrewMount(
                 CodeFsViewResult::InvalidInput};
     }
     workspace->program_id = identity.program_id;
+    // (sysres) As in the mod view, so that both serve the same main.npdm.
+    workspace->system_resource_size = readSystemResourceSetting(
+        sd_filesystem, file_methods, identity.program_id);
 
     size_t native_count = 0;
     const CodeFsScanResult native_scan = scanCodeFsDirectory(
@@ -439,7 +468,12 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
         sd_filesystem, workspace->package_path, file_methods,
         workspace->package_files, CodeFsMaxFiles, &package_count) ==
         CodeFsPackageStatus::Success;
-    const bool has_mods = loose_count || workspace->has_package || workspace->patch_count;
+    // (sysres) Read before the identity check, as the mods are; the ID it
+    // was read for is checked with them below.
+    workspace->system_resource_size = readSystemResourceSetting(
+        sd_filesystem, file_methods, requested_program_id);
+    const bool has_mods = loose_count || workspace->has_package ||
+        workspace->patch_count || workspace->system_resource_size;
     // Switch 2 games run with 04 program IDs.
     uint64_t module_size = 0;
     const bool module = add_module && (requested_program_id >> 56) == 0x04 &&

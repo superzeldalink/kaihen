@@ -40,6 +40,10 @@ ACID and ACI0 are the same as the game's. Such a file can only change the
 fields before them, like the main thread's stack size. One in `exefs.nsp`
 is ignored.
 
+| Path | Effect |
+| --- | --- |
+| `sysres` | Beside `exefs/`, not in it: the system resource size, in MB, for the title's processes, such as `24`. An even figure from 2 to 510, optionally followed by a line ending. The title's code mounts then serve its own `main.npdm` with that size in the word at offset 0x14 and nothing else changed, so no copy of the file is needed. A `main.npdm` in `exefs/` (or, in an R launch, in `homebrew/`) takes precedence. Any other text in the file is ignored, and the game keeps its own size. |
+
 Patches named by build ID work as in Atmosphère:
 
 | Path | Effect |
@@ -99,7 +103,7 @@ only these files in it:
 
 | Path | Effect on an R launch |
 | --- | --- |
-| `homebrew/main.npdm` | Replaces the game's in the R launch's view, if its ACID and ACI0 are the game's own (as for one in `exefs/`). Loader takes the process's settings, such as the system resource size (the word at offset 0x14), from an earlier mount of the game's code, which gets the ordinary mod view. So to raise them, put the same file in `exefs/` as well (seen on a Switch 2, system 20.0.0: with it only in `homebrew/`, the process kept the game's size). |
+| `homebrew/main.npdm` | Replaces the game's in the R launch's view, if its ACID and ACI0 are the game's own (as for one in `exefs/`). Loader takes the process's settings, such as the system resource size (the word at offset 0x14), from an earlier mount of the game's code, which gets the ordinary mod view. So to raise them, put the same file in `exefs/` as well (seen on a Switch 2, system 20.0.0: with it only in `homebrew/`, the process kept the game's size). For the system resource size alone, the title's `sysres` setting (above) does this without a copy of the file, in both views. |
 | `homebrew/<name>.stub` | Leaves the game's module `<name>` (`sdk`, `subsdk0`, ...) out of the process. Its code is never run in an R launch, and its memory is then the homebrew's. |
 | `homebrew/main.stub` | Leaves the game's `main` out, and serves nx-hbloader as `main` as well as `rtld` (Loader needs a `main`). |
 | `/kaihen/contents/0400000000000837/homebrew/all.stub` (not empty) | The system adds modules of its own to a Switch 1 game's process, from the code of system title `0400000000000837` (`compat0`, `compat1`, `compat2`; seen on system 20.0.0: some 220 MB of code and data). With this file, an R launch serves nx-hbloader in place of each of that title's modules: they are never run in an R launch either. This frees no memory by itself: Loader keeps pages with no access after those modules so that both are 512 MB together, and the process is charged for all of it (measured: the pages kept grew from 294 MB to 508 MB, and the memory in use did not change). The pages kept are what RO's commands 65020 and 65021 hand to the homebrew (`ro/README.md`). The folder is named with the title's whole ID. `/kaihen/layeredfs/r-launch.txt` lists the code mounts of the last R launch and the files of each view. |

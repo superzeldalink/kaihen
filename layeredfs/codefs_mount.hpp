@@ -52,6 +52,10 @@ struct CodeFsMountWorkspace {
     size_t patch_count;
     size_t native_count;
     size_t view_count;
+    /// (sysres) The system resource size, in bytes, that the title's
+    /// /kaihen/contents/<id>/sysres asks for (codefs_sysres.hpp), or 0: the
+    /// native main.npdm is then served with it (codefs_sysres_runtime.cpp).
+    uint32_t system_resource_size;
     uint64_t program_id;
 };
 
@@ -78,7 +82,8 @@ static_assert(sizeof(AttachModulePath) <= CodeFsModPathCapacity);
 /// full lifetime. It must call the unhooked FS methods to avoid recursion.
 /// With @p add_module, a 64-bit Switch 2 game's view also gets kaiHEN's
 /// attach module (AttachModulePath), when that file exists: such a game gets
-/// a view even without mods.
+/// a view even without mods. (sysres) A title with a valid sysres setting
+/// gets a view as well, whose native main.npdm is served with that size.
 CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
                                      void* sd_filesystem,
                                      uint64_t requested_program_id,

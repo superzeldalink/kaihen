@@ -20,6 +20,7 @@ all: build/codefs-view-test build/codefs-scan-test \
      build/codefs-directory-view-test \
      build/codefs-nso-test build/codefs-nso.a64.o \
      build/codefs-ips-test build/codefs-ips.a64.o \
+     build/codefs-sysres-test \
      build/sd-tree-scan-test build/sd-tree-scan.a64.o \
      build/romfs-compose-test build/romfs-image-test \
      build/fs-arena-test build/fs-arena.a64.o \
@@ -51,16 +52,19 @@ build/codefs-nso-test: codefs_nso.cpp codefs_nso.hpp \
                        codefs_nso_test.cpp | build
 	$(CXX) $(CXXFLAGS) codefs_nso.cpp codefs_nso_test.cpp -o $@
 
+# (sysres) -Os: an IPS-patched NSO is read while its process loads, not in
+# play; to fit BUILTIN_CODE_SIZE.
 build/codefs-nso.a64.o: codefs_nso.cpp codefs_nso.hpp | build
-	$(A64_PREFIX)g++ $(A64_RESIDENT_FLAGS) -c $< -o $@
+	$(A64_PREFIX)g++ $(A64_RESIDENT_SMALL_FLAGS) -c $< -o $@
 
 build/codefs-ips-test: codefs_ips.cpp codefs_ips.hpp \
                        codefs_ips_test.cpp codefs_nso.hpp | build
 	$(CXX) $(CXXFLAGS) codefs_ips.cpp codefs_ips_test.cpp -o $@
 
+# (sysres) -Os: patches are parsed when a code file is opened.
 build/codefs-ips.a64.o: codefs_ips.cpp codefs_ips.hpp \
                           codefs_nso.hpp | build
-	$(A64_PREFIX)g++ $(A64_RESIDENT_FLAGS) -c $< -o $@
+	$(A64_PREFIX)g++ $(A64_RESIDENT_SMALL_FLAGS) -c $< -o $@
 
 build/codefs-scan-test: codefs_scan.cpp codefs_scan.hpp codefs_scan_test.cpp \
                         codefs_view.hpp | build
@@ -76,9 +80,10 @@ build/sd-tree-scan-test: sd_tree_scan.cpp sd_tree_scan.hpp \
                          sd_tree_scan_test.cpp codefs_scan.hpp | build
 	$(CXX) $(CXXFLAGS) sd_tree_scan.cpp sd_tree_scan_test.cpp -o $@
 
+# (sysres) -Os: mount-time code (and view lookups), to fit BUILTIN_CODE_SIZE.
 build/sd-tree-scan.a64.o: sd_tree_scan.cpp sd_tree_scan.hpp \
                           codefs_scan.hpp | build
-	$(A64_PREFIX)g++ $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -O2 \
+	$(A64_PREFIX)g++ $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -Os \
 	    -Wall -Wextra -Werror -MMD -MP -ffreestanding -fno-builtin \
 	    -fno-exceptions -fno-rtti -fPIE -c $< -o $@
 
@@ -164,7 +169,8 @@ build/codefs-mount-test: codefs_mount.cpp codefs_mount.hpp \
                          codefs_mount_test.cpp codefs_identity.cpp \
                          codefs_package.cpp codefs_package.hpp \
                          codefs_scan.cpp codefs_view.cpp sd_tree_scan.cpp \
-                         signed_policy.cpp signed_policy.hpp | build
+                         signed_policy.cpp signed_policy.hpp \
+                         codefs_sysres.hpp | build
 	$(CXX) $(CXXFLAGS) codefs_mount.cpp codefs_identity.cpp \
 	    codefs_package.cpp codefs_scan.cpp codefs_view.cpp sd_tree_scan.cpp \
 	    signed_policy.cpp codefs_mount_test.cpp -o $@
@@ -186,13 +192,15 @@ build/fs-sd-capture.a64.o: fs_sd_capture.cpp fs_sd_capture.hpp | build
 	    -Wall -Wextra -Werror -MMD -MP -ffreestanding -fno-builtin \
 	    -fno-exceptions -fno-rtti -fPIE -c $< -o $@
 
+# (sysres) -Os: mount-time code (and view lookups), to fit BUILTIN_CODE_SIZE.
 build/codefs-view.a64.o: codefs_view.cpp codefs_view.hpp | build
-	$(A64_PREFIX)g++ $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -O2 \
+	$(A64_PREFIX)g++ $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -Os \
 	    -Wall -Wextra -Werror -MMD -MP -ffreestanding -fno-builtin \
 	    -fno-exceptions -fno-rtti -fPIE -c $< -o $@
 
+# (sysres) -Os: mount-time code (and view lookups), to fit BUILTIN_CODE_SIZE.
 build/codefs-scan.a64.o: codefs_scan.cpp codefs_scan.hpp codefs_view.hpp | build
-	$(A64_PREFIX)g++ $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -O2 \
+	$(A64_PREFIX)g++ $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -Os \
 	    -Wall -Wextra -Werror -MMD -MP -ffreestanding -fno-builtin \
 	    -fno-exceptions -fno-rtti -fPIE -c $< -o $@
 
@@ -209,7 +217,7 @@ build/signed-policy.a64.o: signed_policy.cpp signed_policy.hpp \
 # launch's homebrew folder would not fit BUILTIN_CODE_SIZE at -O2.
 build/codefs-mount.a64.o: codefs_mount.cpp codefs_mount.hpp \
                           codefs_identity.hpp codefs_scan.hpp \
-                          signed_policy.hpp | build
+                          signed_policy.hpp codefs_sysres.hpp | build
 	$(A64_PREFIX)g++ $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -Os \
 	    -Wall -Wextra -Werror -MMD -MP -ffreestanding -fno-builtin \
 	    -fno-exceptions -fno-rtti -fPIE -c $< -o $@
@@ -231,8 +239,19 @@ build/codefs-ips-runtime.a64.o: codefs_ips_runtime.cpp codefs_bindings.hpp \
                                 codefs_ips.hpp codefs_nso.hpp fs_arena.hpp | build
 	$(A64_PREFIX)g++ $(A64_RESIDENT_FLAGS) -c $< -o $@
 
+# (sysres) -Os: the package is read once, when the view is made.
 build/codefs-package.a64.o: codefs_package.cpp codefs_package.hpp | build
-	$(A64_PREFIX)g++ $(A64_RESIDENT_FLAGS) -c $< -o $@
+	$(A64_PREFIX)g++ $(A64_RESIDENT_SMALL_FLAGS) -c $< -o $@
+
+# (sysres) A title's main.npdm with its sysres setting's size: Loader reads
+# it a few times per launch, so -Os.
+build/codefs-sysres-runtime.a64.o: codefs_sysres_runtime.cpp codefs_sysres.hpp \
+                                   codefs_virtual_file.hpp \
+                                   codefs_bindings.hpp | build
+	$(A64_PREFIX)g++ $(A64_RESIDENT_SMALL_FLAGS) -c $< -o $@
+
+build/codefs-sysres-test: codefs_sysres.hpp codefs_sysres_test.cpp | build
+	$(CXX) $(CXXFLAGS) codefs_sysres_test.cpp -o $@
 
 build/codefs-virtual-file.a64.o: codefs_virtual_file.cpp \
                                  codefs_virtual_file.hpp \
@@ -309,6 +328,7 @@ test: all
 	./build/romfs-image-test
 	./build/codefs-nso-test
 	./build/codefs-ips-test
+	./build/codefs-sysres-test
 	./build/codefs-view-test
 	./build/codefs-scan-test
 	./build/codefs-directory-view-test
@@ -387,6 +407,7 @@ build/builtin-resident.elf: build/builtin-resident-header.o \
                             build/codefs-package.a64.o \
                             build/codefs-virtual-file.a64.o \
                             build/codefs-package-runtime.a64.o \
+                            build/codefs-sysres-runtime.a64.o \
                             resident.ld
 	$(A64_PREFIX)g++ $(RESIDENT_LINK_FLAGS) $(filter %.o,$^) -o $@
 

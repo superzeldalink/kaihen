@@ -33,6 +33,7 @@ extern uintptr_t layeredfsCodeFsFileReleaseOriginal
     __attribute__((visibility("hidden")));
 void layeredfsTryPatchCodeFsFile(
     void* file, const LayeredFs::CodeFsMountWorkspace* workspace);
+void layeredfsTryResizeCodeFsPolicy(void* file, uint32_t size_bytes);
 uint32_t layeredfsOpenCodeFsPackageFile(
     const LayeredFs::CodeFsMountWorkspace* workspace, uint32_t member,
     LayeredFs::CodeFsFileOutput* output);
@@ -243,8 +244,16 @@ extern "C" uint32_t layeredfsOpenCodeFsFile(
         return 0;
     }
     result = methods.open(filesystem, output, path, mode);
-    if (!result && output && output->value && *output->value)
+    if (!result && output && output->value && *output->value) {
         layeredfsTryPatchCodeFsFile(*output->value, lease.workspace);
+        // (sysres) The game's own main.npdm, with the title's system
+        // resource size (codefs_sysres_runtime.cpp).
+        if (lease.workspace->system_resource_size && entry &&
+            entry->source == CodeFsSource::Native &&
+            sameName(entry->name, "main.npdm"))
+            layeredfsTryResizeCodeFsPolicy(
+                *output->value, lease.workspace->system_resource_size);
+    }
     releaseCodeFsBinding(&lease);
     return result;
 }

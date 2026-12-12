@@ -55,6 +55,9 @@ bool companion_stub_exists = false;
 int companion_stub_file = 5;
 constexpr char CompanionStubPath[] =
     "/kaihen/contents/0400000000000837/homebrew/all.stub";
+/// (sysres) The title's system resource setting, when not empty.
+std::vector<uint8_t> sysres_setting;
+const char* sysres_path = "/kaihen/contents/0400000000016000/sysres";
 /// kaiHEN's attach module on SD, when present.
 bool module_exists = true;
 int module_file = 4;
@@ -86,6 +89,11 @@ uint32_t openFile(void* fs, CodeFsFileOutput* out, const char* path,
         *out->value = &companion_stub_file;
         return 0;
     }
+    if (std::strcmp(path, sysres_path) == 0) {
+        if (sysres_setting.empty()) return 0x202;
+        *out->value = &sysres_setting;
+        return 0;
+    }
     if (std::strcmp(path, loose_policy_path) == 0) {
         if (loose_policy.empty()) return 0x202;
         *out->value = &loose_policy;
@@ -102,7 +110,8 @@ const uint8_t* fileBytes(void* file, size_t* length) {
         *length = sizeof(policy);
         return policy;
     }
-    assert(file == &package || file == &loose_policy);
+    assert(file == &package || file == &loose_policy ||
+           file == &sysres_setting);
     const auto& bytes = *static_cast<std::vector<uint8_t>*>(file);
     *length = bytes.size();
     return bytes.data();
@@ -284,6 +293,82 @@ void testAttachModule(const CodeFsFileMethods& file_methods,
     assert(mod && mod->source == CodeFsSource::Loose && mod->size == 500);
     module = findCodeFsViewEntry(workspace.view, workspace.view_count, "/subsdk1");
     assert(module && module->source == CodeFsSource::Module);
+}
+
+/// (sysres) A title's sysres setting: a view even without mods, whose
+/// native main.npdm is served with that size; the R launch's view reads the
+/// same setting. An invalid setting changes nothing.
+void testSystemResource(const CodeFsFileMethods& file_methods,
+                        const CodeFsDirectoryMethods& directory_methods,
+                        uint64_t program_id) {
+    static CodeFsMountWorkspace workspace;
+    loose_folder_exists = false;
+    patch_folder_exists = false;
+    package.clear();
+    loose_policy.clear();
+    policy[0xc] = 1;
+    std::memcpy(policy + 0x90, &program_id, sizeof(program_id));
+
+    const auto set = [](const char* text) {
+        sysres_setting.assign(text, text + std::strlen(text));
+    };
+    set("24\n");
+    auto result = prepareCodeFsMount(&native_fs, &sd_fs, program_id,
+                                     file_methods, directory_methods,
+                                     &workspace, false);
+    assert(result.status == CodeFsMountStatus::Ready);
+    assert(workspace.system_resource_size == 24u << 20);
+    assert(workspace.view_count == 3 && workspace.loose_count == 0);
+    const CodeFsViewEntry* npdm = findCodeFsViewEntry(
+        workspace.view, workspace.view_count, "/main.npdm");
+    assert(npdm && npdm->source == CodeFsSource::Native);
+
+    // Not a valid setting: no view, as without the file.
+    for (const char* text : {"23", "512", "24 MB", "0"}) {
+        set(text);
+        result = prepareCodeFsMount(&native_fs, &sd_fs, program_id,
+                                    file_methods, directory_methods,
+                                    &workspace, false);
+        assert(result.status == CodeFsMountStatus::NativeOnly);
+        assert(workspace.system_resource_size == 0);
+    }
+    sysres_setting.clear();
+    result = prepareCodeFsMount(&native_fs, &sd_fs, program_id, file_methods,
+                                directory_methods, &workspace, false);
+    assert(result.status == CodeFsMountStatus::NativeOnly &&
+           workspace.system_resource_size == 0);
+
+    // A setting read for another title's ID does not survive its identity
+    // check.
+    set("24");
+    const uint64_t other_id = 0x0400000000017001ull;
+    std::memcpy(policy + 0x90, &other_id, sizeof(other_id));
+    result = prepareCodeFsMount(&native_fs, &sd_fs, program_id, file_methods,
+                                directory_methods, &workspace, false);
+    assert(result.status == CodeFsMountStatus::NativeOnly);
+    std::memcpy(policy + 0x90, &program_id, sizeof(program_id));
+
+    // The R launch's view of a Switch 1 game reads its own folder's setting.
+    const uint64_t switch1_id = 0x010056b015fe8000ull;
+    std::memcpy(policy + 0x90, &switch1_id, sizeof(switch1_id));
+    sysres_path = "/kaihen/contents/010056b015fe8000/sysres";
+    set("64\r\n");
+    result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
+                                        file_methods, directory_methods,
+                                        &workspace);
+    assert(result.status == CodeFsMountStatus::Ready);
+    assert(workspace.system_resource_size == 64u << 20);
+    npdm = findCodeFsViewEntry(workspace.view, workspace.view_count,
+                               "/main.npdm");
+    assert(npdm && npdm->source == CodeFsSource::Native);
+    sysres_setting.clear();
+    result = prepareCodeFsHomebrewMount(&native_fs, &sd_fs, switch1_id,
+                                        file_methods, directory_methods,
+                                        &workspace);
+    assert(result.status == CodeFsMountStatus::Ready &&
+           workspace.system_resource_size == 0);
+    sysres_path = "/kaihen/contents/0400000000016000/sysres";
+    std::memcpy(policy + 0x90, &program_id, sizeof(program_id));
 }
 
 } // namespace
@@ -665,4 +750,5 @@ int main() {
            CodeFsIdentityStatus::RequestedProgramMismatch);
 
     testAttachModule(file_methods, directory_methods, program_id);
+    testSystemResource(file_methods, directory_methods, program_id);
 }
