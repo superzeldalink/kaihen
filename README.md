@@ -27,10 +27,11 @@ The whole-ROMFS work (nx2-layered, `romfs.whole`, `romfs.layer.bin`,
 
 This is a fork of [SeanHeuc/kaihen](https://github.com/SeanHeuc/kaihen),
 based on 20261202.1. It adds what
-[this fork of nx2-flow](https://github.com/superzeldalink/nx2-flow) needs to run
+[this fork of nx2-flow](https://github.com/superzeldalink/nx2-flow/tree/nx2-over-civ7) needs to run
 Switch 2 games inside a Switch 1 host title (Civ VII) started holding R. Setup
 and tested games are in
-[nx2-over-civ7](https://github.com/superzeldalink/nx2-over-civ7).
+[nx2-over-civ7](https://github.com/superzeldalink/nx2-over-civ7). The fork's work is on
+the branch `nx2-over-civ7`; `main` follows upstream.
 
 - **An R launch with its own settings:** files in
   `sdmc:/kaihen/contents/<program id>/homebrew/` leave the host's code modules
