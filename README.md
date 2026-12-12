@@ -23,6 +23,31 @@ The whole-ROMFS work (nx2-layered, `romfs.whole`, `romfs.layer.bin`,
 `exefs/main.npdm.srs.<hex>`) is kept on the `whole-ROMFS` branch, not on
 `main`.
 
+## This fork: a Switch 1 host for nx2-flow
+
+This is a fork of [SeanHeuc/kaihen](https://github.com/SeanHeuc/kaihen),
+based on 20261202.1. It adds what
+[this fork of nx2-flow](https://github.com/superzeldalink/nx2-flow) needs to run
+Switch 2 games inside a Switch 1 host title (Civ VII) started holding R. Setup
+and tested games are in
+[nx2-over-civ7](https://github.com/superzeldalink/nx2-over-civ7).
+
+- **An R launch with its own settings:** files in
+  `sdmc:/kaihen/contents/<program id>/homebrew/` leave the host's code modules
+  out of the process (`<name>.stub`, `main.stub`), so their memory goes to the
+  homebrew. `/kaihen/contents/0400000000000837/homebrew/all.stub` leaves out
+  the modules the system adds to a Switch 1 game. See
+  [`layeredfs/README.md`](layeredfs/README.md).
+- **`sysres`:** a file beside a title's `exefs/` (such as
+  `sdmc:/kaihen/contents/0100c3601518c000/sysres` containing `24`) serves the
+  title's own `main.npdm` with that system resource size, in MB. No edited copy
+  of the game's file is needed.
+- **ro:** two commands to protect and write the spare pages of a process's own
+  code, which the game loader uses for the game's code. See
+  [`ro/README.md`](ro/README.md).
+
+Tested on one console only: Switch 2, system 23.0.1, Civ VII as the host.
+
 ## Warning
 
 It's still a work in progress, and might have bugs.
