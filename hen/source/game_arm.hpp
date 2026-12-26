@@ -38,6 +38,7 @@ class GameArm {
     /// its CodeFS hooks are installed. Zero means LayeredFS is not active.
     Result setLayeredFsBindingTable(u64 address);
     bool canInstallLayeredFs() const;
+    bool holdsLoader() const;
     Handle filesystemProcessHandle() const;
     u64 filesystemDomainTable() const;
     const ounce::RetainedMemoryConfig& memoryChannel() const;
@@ -85,6 +86,8 @@ class GameArm {
 
     Result openPackage();
     Result waitForInput();
+    bool applicationRunning() const;
+    bool overrideButtonHeld() const;
     Result parkGate();
     Result receiveGameMount();
     Result waitForProcess();
@@ -131,6 +134,7 @@ class GameArm {
     GameTrace trace_ = {};
     State state_ = State::Inactive;
     bool first_closed_ = false;
+    u64 second_mount_deadline_ = 0;
     bool input_ready_ = false;
     u64 override_button_ = HidNpadButton_R;
     u64 active_title_ = 0;

@@ -119,3 +119,7 @@ launch runs the game normally while HEN saves its signed policy to the SD
 card; later launches start hbloader, which runs hbmenu. A Switch 1 game
 mounts its code with content attributes 0, so the capture tries both 1 and
 0.
+
+R must be held until the game starts. HEN parks Loader only while R is held
+and no application runs, so R pressed in a game, or let go in the HOME Menu,
+does nothing.

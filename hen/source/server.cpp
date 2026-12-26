@@ -572,7 +572,8 @@ Result HenServer::adoptPlugin(const HenPluginRecord& plugin, Handle control_sess
 /// that pm:dmnt currently reports. The IPC reply makes the caller's COPY.
 Result HenServer::getCurrentGameProcessHandle(Handle* out_process) {
     *out_process = INVALID_HANDLE;
-    if (!serviceIsActive(pmdmntGetServiceSession())) {
+    // PM may not answer while a launch holds Loader.
+    if (!serviceIsActive(pmdmntGetServiceSession()) || game_.holdsLoader()) {
         return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
     }
 

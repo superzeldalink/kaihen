@@ -208,6 +208,8 @@ bool LayeredFsController::installing() const {
 
 void LayeredFsController::retireExitedOverlay() {
     if (!installation_ || !overlay_process_id_) return;
+    // A launch that waits for the parked Loader keeps PM from answering.
+    if (game_.holdsLoader()) return;
     if (status_.phase != HenLayeredFsPhase_Ready &&
         status_.phase != HenLayeredFsPhase_Disabled)
         return;
